@@ -51,15 +51,15 @@ DNS via Cloudflare.
 
 | Arquivo | Build |
 |---|---|
-| `gestao.html` | **v160-20261127-1030** |
+| `gestao.html` | **v161-20261210-1030** |
 | `fatura.html` | **v83-20261103-1700** |
 | `multas.html` | **v15-20261019-1030** |
 | `sinistro-colaborador.html` | **v1-20261014-1150** (formulário do colaborador) |
 | `recibo.html` | **recibo-v2-20261017-1210** (recibo de pagamento) |
 | `anexo-mensal.html` | **anexo-v1-20261118-1530** (Anexo I — Relação de Veículos) |
 | `recibo-reserva.html` | **reserva-v1-20261127-1030** (formulário público de reserva) |
-| `contrato-mensal.html` | **mensal-v9-20261118-1446** |
-| `contrato-diaria.html` | **diaria-v9-20261118-1446** |
+| `contrato-mensal.html` | **mensal-v10-20261210-1030** |
+| `contrato-diaria.html` | **diaria-v10-20261210-1030** |
 
 ## Modelo de dados — `loka_db`
 
@@ -10922,3 +10922,176 @@ número falso de regressão.
 ### ⏳ Não verificado
 Falta **logado**: o Rogel abrir **Vendas** com **Ctrl+Shift+R**, clicar no 🧾 de
 uma venda real, lançar o que o cliente pagou e imprimir. Eu não autentico.
+
+---
+
+## 🔴 CEP e e-mail saíam em branco nos contratos — 10/12/2026 (`419610a`) · gestao v161 · mensal v10 · diária v10
+
+Relato: *"quando geramos os contratos de aluguel os campos CEP e email estao
+ficando em branco"*. Estava certo, e eram **dois** defeitos — o segundo só
+apareceu porque eu medi antes de escrever.
+
+### 🔴 Defeito 1 — o `passData` nunca teve os dois campos
+O contrato **espera** `data.cep` e `data.email` (`runAutoFill` → `fillFields`),
+e o `gerarERegistrarContrato` monta o pass sem eles:
+
+```js
+var passData = {
+  nome:  cl.nome||'', cpf: cl.cpf||'', tel: cl.telefone||'',
+  end:   [cl.endereco,cl.bairro,cl.cidade].filter(Boolean).join(', ')||'',
+  placa: v.placa, …          // 🔴 nem cep, nem email
+};
+```
+
+Chegando `undefined`, o `if (!val) continue` do preenchimento pula os dois
+campos — por isso ficavam **em branco, sem erro nenhum**.
+
+**Provado no navegador, contra o arquivo real da v160** (raw do commit
+anterior, não markup remendado — regra de 19/10):
+
+| | chaves do `passData` |
+|---|---|
+| v160 | 15 chaves · `'cep' in pass` = **false** · `'email' in pass` = **false** |
+| **v161** | 17 chaves · cep `44670-000` · email `markusvictor90@gmail.com` |
+
+O dado existe e é a maioria do cadastro — medido nos **154 clientes reais**:
+
+| | |
+|---|---|
+| com **CEP** | **88** |
+| com **e-mail** | **81** |
+| com os dois | 78 · sem nenhum dos dois: 63 |
+
+### 🔴 Defeito 2 — a chave do CEP é SUBSTRING do placeholder do telefone
+O preenchimento por placeholder casa por **substring**, e a chave do CEP é
+`'00000-000'`. O campo de telefone tem `placeholder="(75) 00000-0000"`, que
+**contém** essa chave. Com o CEP antes do telefone no `phMap`, o `break` fazia
+o campo de **TELEFONE receber o CEP**.
+
+🔴 **Ou seja: passar o CEP sem mais nada quebraria o telefone.** Não aparecia
+porque o CEP nunca chegava a ser passado — o `if (!val) continue` pulava a
+regra, e o telefone caía na regra seguinte, a certa.
+
+**Provado no navegador, com DOM de verdade, nos dois contratos:**
+
+| | campo CEP | campo TELEFONE |
+|---|---|---|
+| v9 + CEP passado | 44003-306 | 🔴 **44003-306** |
+| **v10** | 44003-306 | **(75) 3221-0000** |
+
+**O conserto:** CEP e e-mail passam a ser preenchidos **por ID** no `byId`, que
+é exato; e no `phMap` o **telefone vem antes do CEP**, com o motivo escrito no
+código. As chaves ficam no `phMap` como reserva — é o que atende um formulário
+cujo campo não tenha id, e o único caminho em que a ordem de fato age.
+
+⚠️ A medição por placeholder foi feita **antes** de escrever o conserto, varrendo
+os 7 campos de cada contrato contra as 5 chaves. Foi ela que achou a colisão;
+o pedido, lido ao pé da letra, levaria direto ao defeito.
+
+### Uma fonte só para os dados do locatário
+São **dois** caminhos que abrem contrato de aluguel, e **nenhum dos dois**
+mandava os campos:
+
+| Ponto | O que abre | antes | agora |
+|---|---|---|---|
+| `gerarERegistrarContrato` | contrato mensal/diária | 🔴 sem cep/email | ✅ |
+| `reabrirContrato` | contrato mensal/diária | 🔴 sem cep/email | ✅ |
+
+Os dois passam a ler **`_ctDadosLocatario(cl)`**. ⚠️ Em duas cópias uma
+aprenderia campo novo e a outra não — foi o acidente da **v119** (duas
+`statusReal`, e o relatório impresso era o que errava). Há teste exigindo que
+nenhum dos dois volte a montar os campos na mão.
+
+**Medido: 140 dos 166** contratos mensal/diária têm cliente com CEP ou e-mail,
+então reabrir perdia o dado em 140 casos.
+
+### 🔴 O CEP de forma inválida NÃO é pontuado
+`_ctCep` pontua **só** quem tem os 8 dígitos. Medido nos 88 CEPs reais:
+
+| | |
+|---|---|
+| já no formato `00000-000` | 85 |
+| 8 dígitos crus (ganham a pontuação) | 1 |
+| 🔴 **forma inválida — 7 dígitos** | **2** (`48008-57`, `44255-00`) |
+
+Pontuar os dois faria **dado errado parecer certo**. Eles saem como estão, para
+o operador corrigir no cadastro. É a mesma regra do `_mntKM` (v141), e há teste
+e defeito injetado para ela. Nenhum dos 88 perde ou ganha dígito.
+
+### 🔴 O e-mail vai como está cadastrado, inclusive em MAIÚSCULA
+**39 dos 81** estão em maiúscula. Não baixo a caixa: a **parte local** de um
+e-mail é tecnicamente sensível a ela, e baixá-la poderia mudar o endereço. O
+documento reproduz o que o cliente informou. Há defeito injetado que a baixa.
+
+### Validado
+- `node --check` nos três; `<div>` do HTML balanceadas (**gestao 883/883**,
+  mensal 45/45, diária 48/48 — iguais à base); os **dois** carimbos do gestao e
+  os **três** de cada contrato batendo entre si
+- **81 testes** com o código real dos três arquivos e os dados reais (154
+  clientes, 182 contratos, 124 veículos): `_ctCep` em 9 entradas + os 88 reais,
+  `_ctDadosLocatario` nos 154, o ciclo do gerar nos dois tipos, cliente sem
+  cep/email, sem cliente continuando a recusar, o reabrir nos **182** contratos,
+  contrato de cliente que não existe mais, índice inexistente, e o `fillFields`
+  dos dois contratos (CEP no CEP, e-mail no e-mail, **telefone ainda no
+  telefone**, nada apagado quando não há cep/email, e a reserva do placeholder)
+- **30 defeitos injetados — todos acusados**: entre eles o **estado antes do
+  pedido** nos dois caminhos, a ordem antiga do `phMap` (o telefone recebendo o
+  CEP), o `byId` perdendo cada um dos dois, os dois **trocados de lugar**, o CEP
+  torto sendo pontuado, o CEP cortado em 8 dígitos, o e-mail com a caixa baixada,
+  o endereço perdendo bairro e cidade, e os carimbos deixando de bater
+- **No ar, nos três arquivos publicados**, com DOM de verdade em iframe limpo e
+  os campos **recortados do HTML publicado** (não transcritos), com `localStorage`,
+  `LokaDB.setClientPass` e `saveDB` interceptados: o ciclo gestão → contrato
+  entrega CEP, e-mail **e** telefone certos nos dois tipos, mais as duas provas
+  contra os arquivos reais da versão anterior
+- **Nada gravado em produção** — reconferido com o **status HTTP junto**
+  (HTTP 200 nos quatro nós): 154 clientes, 182 contratos, 101 ativos, 88 CEPs,
+  81 e-mails, `_writerBuild` ainda **v160**, `localStorage` limpo
+
+### ⚠️ Dois achados do `phMap` que ficam registrados
+- A chave do **e-mail** no `phMap` é hoje **inerte**: o `byId` preenche por id, e
+  o defeito que a remove é acusado **só pelo teste estrutural**. Fica porque é a
+  reserva de um campo sem id, mas está dito aqui em vez de contado como
+  cobertura de comportamento.
+- As chaves do `phMap` são **substring**, não igualdade. Qualquer campo novo cujo
+  placeholder contenha `00000-000`, `000.000`, `rua,` ou `@` entra na regra de
+  outro. Vale olhar a lista antes de acrescentar campo ao formulário.
+
+### ⚠️ Tropeços da entrega
+1. **A âncora do e-mail casava 2x** (há outro `email: cl.email || ''` na linha
+   ~5083, de outro ponto). O injetor **recusou** em vez de trocar o lugar errado.
+2. 🔴 **O heredoc comeu os escapes mais uma vez**, ao tentar consertar essa
+   âncora por script: o `\n` virou quebra de linha de verdade dentro da string
+   JS e o injetor ficou com erro de sintaxe. Refeito pela ferramenta de edição.
+   É a regra já registrada, cobrada de novo.
+3. **O ambiente de teste estourou duas vezes** por stub faltando — e as duas
+   vezes o nome foi **lido do arquivo**, não chutado: o mensal usa `addVeiculo`,
+   a diária `addVeiculoDiaria`.
+4. **Uma sonda minha quase registrou um número falso:** eu contei "contratos de
+   teste criados" por `/TESTE|RUQ2J15/` e deu **12** — a placa é real, e os 12
+   são contratos de julho a outubro. A sonda certa é a **data**.
+
+### ℹ️ Um contrato foi gerado hoje às 16:06, ainda na v160
+`JOÃO MARCOS FREIRE PIMENTEL · RHI1I58`, criado **16 minutos antes** do meu
+commit e de cliente diferente do que usei no teste. É o Rogel, com a versão
+antiga — **aquele documento saiu sem CEP e sem e-mail**. Se precisar, basta
+reabri-lo pelo painel Contratos agora que a v161 está no ar.
+
+### ⚠️ Achados não corrigidos (não foram pedidos)
+- O **`abrirContrato(tipo)`** (reserva e checklist) manda só
+  `end: cl.endereco`, sem bairro, cidade, CEP nem e-mail — e o
+  `recibo-reserva.html` e o `checklist.html` **esperam** `data.cep` e
+  `data.email`. É a mesma família, por outra porta.
+- O **recibo de pagamento** leva o CEP, mas não o e-mail.
+- O `reabrirContrato` acha o cliente **por nome**. Medido: **0 ambíguos** nos 182
+  contratos (os 4 clientes duplicados têm grafias diferentes), e 3 contratos cujo
+  cliente não existe mais — esses saem com os campos vazios, sem estourar. O
+  registro do contrato tem `clienteId` em 128 dos 182, então trocar para o id é
+  possível, mas mexeria nos 54 sem id. Não tocado.
+- **Dois CEPs tortos no cadastro**: `48008-57` e `44255-00` (7 dígitos). Agora
+  aparecem no contrato como estão, o que é o sinal para corrigir no cadastro.
+
+### ⏳ Não verificado
+Falta **logado**: o Rogel abrir o sistema com **Ctrl+Shift+R**, gerar um contrato
+de um cliente que tenha CEP e e-mail e conferir os dois campos no documento.
+Eu não autentico.
