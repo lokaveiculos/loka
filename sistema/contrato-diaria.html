@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<!-- LOKA deploy: diaria-v9-20261118-1446 -->
+<!-- LOKA deploy: diaria-v10-20261210-1030 -->
 <head>
   <!-- Auth Guard -->
   <script>
@@ -930,8 +930,8 @@
 </div><!-- /contract -->
 
 <script>
-var LOKA_BUILD = 'diaria-v9-20261118-1446';
-try { console.log('LOKÁ contrato diaria-v9-20261118-1446'); } catch(e) {}
+var LOKA_BUILD = 'diaria-v10-20261210-1030';
+try { console.log('LOKÁ contrato diaria-v10-20261210-1030'); } catch(e) {}
 
 /* ══════════════════════════════════════════════════════════
    EDIÇÃO DE CONTRATO — guardar o contrato INTEIRO e reabrir
@@ -1259,6 +1259,9 @@ function fillFields(data) {
     locatarioNome: data.nome,
     sigNome:       data.nome,
     fNome:         data.nome,
+    // Por ID, que e exato: por placeholder o CEP colidiria com o telefone.
+    locatarioCep:   data.cep,
+    locatarioEmail: data.email,
     dtRetirada:    data.retirada,
     dtDevolucao:   data.devolucao,
   };
@@ -1306,8 +1309,13 @@ function fillFields(data) {
     { keys: ['nome completo ou razão social', 'nome completo', 'nome do locatário'], val: data.nome },
     { keys: ['000.000.000-00', 'cpf', 'cnpj', '000.000'],                           val: data.cpf  },
     { keys: ['rua, número, bairro', 'endereço', 'rua,'],                             val: data.end  },
-    { keys: ['00000-000', 'cep'],                                                    val: data.cep  },
+    // 🔴 O TELEFONE vem ANTES do CEP de proposito: o placeholder do telefone e
+    //    "(75) 00000-0000", que CONTEM o "00000-000" da chave do CEP. Com o CEP
+    //    antes, o `break` logo abaixo fazia o campo de TELEFONE receber o CEP.
+    //    Nao aparecia porque o CEP nunca chegava a ser passado (ficava vazio e
+    //    o `if (!val) continue` pulava a regra).
     { keys: ['(75) 00000-0000', 'telefone', '(00) 00000'],                           val: data.tel  },
+    { keys: ['00000-000', 'cep'],                                                    val: data.cep  },
     { keys: ['email', 'e-mail', '@'],                                                val: data.email},
   ];
 

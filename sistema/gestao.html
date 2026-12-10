@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<!-- LOKA deploy: v160-20261127-1030 -->
+<!-- LOKA deploy: v161-20261210-1030 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0">
 <meta name="theme-color" content="#0E1B4D">
@@ -1864,7 +1864,7 @@ tr:hover td{background:#f8f9fe;}
 </div></div>
 
 <script>
-var LOKA_BUILD = 'v160-20261127-1030';
+var LOKA_BUILD = 'v161-20261210-1030';
 try { console.log('%cLOKÁ Sistema — build ' + LOKA_BUILD, 'background:#0E1B4D;color:#fff;padding:4px 10px;border-radius:4px;font-weight:700'); } catch(e){}
 (function(){
   // Atualiza o rodapé JÁ (o script está no fim do HTML, o elemento já existe).
@@ -3857,6 +3857,35 @@ function calcValorContrato() {
   }
 }
 
+// O CEP vai para o contrato como esta no cadastro, com uma excecao: 8 digitos
+// crus ganham a pontuacao, para o documento nao sair diferente dos outros por
+// nada. CEP de forma INVALIDA (ha dois no cadastro com 7 digitos) sai como
+// esta: pontuar faria dado errado PARECER certo. Mesma regra do _mntKM.
+function _ctCep(v) {
+  var s = String(v == null ? '' : v).trim();
+  var d = s.replace(/\D/g, '');
+  return (d.length === 8) ? (d.slice(0, 5) + '-' + d.slice(5)) : s;
+}
+
+// Os dados do locatario que vao para o contrato, numa fonte SO: o
+// `gerarERegistrarContrato` e o `reabrirContrato` abrem o MESMO documento, e
+// em duas copias uma aprenderia campo novo e a outra nao -- foi o acidente da
+// v119 (duas statusReal, e o relatorio impresso era o que errava).
+// ⚠️ O e-mail vai como esta cadastrado, inclusive em MAIUSCULA (39 dos 81):
+//    a parte local de um e-mail e sensivel a caixa, e baixa-la poderia mudar
+//    o endereco. O documento reproduz o que o cliente informou.
+function _ctDadosLocatario(cl) {
+  cl = cl || {};
+  return {
+    nome:  cl.nome || '',
+    cpf:   cl.cpf || '',
+    tel:   cl.telefone || '',
+    end:   [cl.endereco, cl.bairro, cl.cidade].filter(Boolean).join(', ') || '',
+    cep:   _ctCep(cl.cep),
+    email: cl.email || ''
+  };
+}
+
 function gerarERegistrarContrato() {
   // 🔴 Sem cliente não se gera contrato: sairia um documento com o nome em
   //    branco. Antes isso não acontecia porque o botão só existia dentro do
@@ -3879,9 +3908,10 @@ function gerarERegistrarContrato() {
   if (!v) return;
 
   // Passa dados ao contrato — NÃO registra ativo
+  var _loc = _ctDadosLocatario(cl);
   var passData = {
-    nome:  cl.nome||'', cpf: cl.cpf||'', tel: cl.telefone||'',
-    end:   [cl.endereco,cl.bairro,cl.cidade].filter(Boolean).join(', ')||'',
+    nome:  _loc.nome, cpf: _loc.cpf, tel: _loc.tel, end: _loc.end,
+    cep:   _loc.cep, email: _loc.email,
     placa: v.placa, modelo: v.modelo, marca: v.marca, cor: v.cor, km: km,
     retirada: ret, devolucao: dev, valor: val, caucao: cau, tipo: _ctTipo,
     // múltiplos veículos
@@ -13041,7 +13071,7 @@ function reabrirContrato(n) {
   var ct = list[n];
   if (!ct) return;
   var passData = {
-    nome: ct.clienteNome||'', cpf:'', tel:'',
+    nome: ct.clienteNome||'', cpf:'', tel:'', cep:'', email:'',
     placa: ct.placa||'', modelo: ct.veiculoNome||'', marca:'', cor:'', km:'',
     retirada: ct.retirada||'', devolucao: ct.devolucao||'',
     valor: ct.valor||'', caucao: ct.caucao||'', tipo: ct.tipo
@@ -13049,8 +13079,9 @@ function reabrirContrato(n) {
   // Tentar buscar dados completos do cliente e veículo
   var cli = (db.clients||[]).find(function(c){ return c && c.nome===ct.clienteNome; });
   if (cli) {
-    passData.cpf = cli.cpf||''; passData.tel = cli.telefone||'';
-    passData.end = [cli.endereco,cli.bairro,cli.cidade].filter(Boolean).join(', ')||'';
+    var _loc = _ctDadosLocatario(cli);
+    passData.cpf = _loc.cpf; passData.tel = _loc.tel; passData.end = _loc.end;
+    passData.cep = _loc.cep; passData.email = _loc.email;
   }
   var veic = (db.veiculos||[]).find(function(v){ return v && v.placa===ct.placa; });
   if (veic) {
