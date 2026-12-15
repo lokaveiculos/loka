@@ -11095,3 +11095,214 @@ reabri-lo pelo painel Contratos agora que a v161 está no ar.
 Falta **logado**: o Rogel abrir o sistema com **Ctrl+Shift+R**, gerar um contrato
 de um cliente que tenha CEP e e-mail e conferir os dois campos no documento.
 Eu não autentico.
+
+---
+
+## ✅ Venda ⇄ contrato: as duas abas passam a espelhar o par — 15/12/2026 (`216b239`) · Auto Mais
+
+Pedido: *"quando o sistema gerar a venda automaticamente deverá gerar um contrato
+na aba contratos. gentileza integrar"* e, depois da medição, a decisão dele:
+**"não quero que suma nada, quero que o sistema espelhe as duas abas ou unifique
+tudo"**.
+
+### 🔴 A geração JÁ FUNCIONAVA — medido antes de escrever uma linha
+| | |
+|---|---|
+| vendas | 44 · contratos: 45 (44 de venda + 1 de compra) |
+| vendas **sem** contrato | **0** — as 44 acham pelo `contrato_id` |
+| contratos de venda **sem** venda | **0** |
+| `contrato_id` órfão | 0 |
+| veículo vendido sem baixa | 0 |
+
+A venda de 15/12 (a que ele acabara de lançar) saiu certa: venda 45 → contrato
+**CV-2026-045**, carro baixado. As duas portas criam o par desde 19/09.
+
+⚠️ **Sobre "ou unifique tudo":** unificar significaria migrar os 89 registros e
+reescrever as duas telas, e o recibo de pagamento de 28/11 pendura em `vendas`.
+O espelho resolve o que se vê sem tocar em dado nenhum.
+
+### 🔴 O que NÃO estava integrado — e o primeiro era bug de verdade
+
+**1. O botão "Ver Documentos" da venda abria o contrato ERRADO em 2 das 44.**
+```js
+var ct = DB.contratos.find(function(x){
+  return x.veiculo_id==venda.veiculo_id || x.id==venda.contrato_id; });
+//       ^^^^^^^^^^ o VEICULO vinha primeiro
+```
+Um carro que a loja **comprou e depois vendeu** tem dois contratos, e o `find`
+devolvia o primeiro:
+
+| Venda | Devia abrir | Abria |
+|---|---|---|
+| **VD-QTU2B19** | ct 37 [venda] | 🔴 **ct 30 [COMPRA]** — o documento com o fornecedor |
+| VD-2026-020 | ct 26 | ct 11 |
+
+⚠️ Não é caso raro: é o fluxo normal de uma revenda. Hoje são 2 carros com mais
+de um contrato, e vai crescer.
+
+**2. O registro nascia diferente conforme a porta.** A tela de Vendas gravava
+`prazo:''`, `comissao:''`, `debitos:''` (4 contratos do banco estão assim) e a de
+Contratos gravava `90`/`5`/`Nenhum`; e só a de Vendas gravava `saldo`.
+⚠️ Os geradores de documento têm fallback (`c.prazo||90`), então o papel saía
+certo — o que divergia era o **dado**.
+
+**3. Nenhuma das duas telas mostrava o par.** A lista de Vendas não citava o
+contrato e a de Contratos não citava a venda — por isso não dava para ver,
+olhando, que a integração acontecia.
+
+### A regra do par mora em UM lugar só
+`amCtDaVenda` / `amVendaDoCt`, no `firebase-shared.js`:
+
+| Ordem | |
+|---|---|
+| 1 | o vínculo gravado (`contrato_id`) — é o único exato |
+| 2 | o número, e **só quando resolve para um registro único** |
+| 3 | nada |
+
+🔴 **Nunca pelo veículo, e nunca "o primeiro que apareceu":** há **3 números de
+venda e 4 de contrato repetidos** no banco, então chutar entre dois mostraria o
+documento de outro negócio. Devolver nada é pior de ver e melhor de confiar.
+
+⚠️ **O número aceita duas formas.** 4 contratos estão numerados com a **placa**
+(`QTU2B19`, `PLW8I15`, `PLQ4H12`, `RCU1E70`) e a venda deles nasceu `VD-<placa>`,
+porque `_numeroVenda` põe o prefixo em quem não tem. Voltando, `CV-QTU2B19` não
+existe — o contrato se chama `QTU2B19`. Foi um teste que pegou: minha primeira
+versão só gerava a forma com prefixo.
+
+🔴 `amVendaDoCt` só responde para `tipo === 'venda'`. Compra e consignação não têm
+venda, e marcar "sem venda" nelas seria **alarme falso** (há 1 contrato de compra
+no banco).
+
+### O espelho — dentro da célula do número, sem coluna nova
+```
+VD-2026-045                      CV-2026-045
+contrato CV-2026-045 →           venda VD-2026-045 →
+```
+Clicar pula para a outra aba (`contratos.html?ct=46` / `vendas.html?venda=45`).
+
+| Decisão | Por quê |
+|---|---|
+| **sem coluna nova** | acrescentar coluna mexeria no `colspan` do estado vazio das duas tabelas — a família de defeito dos rodapés (v78/v119/v137 da LOKÁ) |
+| par ausente em **vermelho**, não em branco | célula vazia se lê como defeito da tela; aqui é informação: o par não existe |
+| o `?venda=` recorta a lista e **a tela diz por quê** | senão "nenhuma venda" se confunde com "nenhuma encontrada" |
+| o `?ct=` **tira o parâmetro antes de abrir** | um F5 não pode reabrir o modal para sempre |
+
+🔴 **O aviso NÃO usa a classe `.ib`**, que esta página já usa 2× e que **não é
+declarada em lugar nenhum** (achado de 24/11) — reusar seria pôr aviso sem estilo
+nenhum na tela. Usa `var(--info-bg)` / `var(--info-text)` / `var(--r-sm)`, que o
+`ds.css` declara de verdade. Há defeito injetado para as duas coisas.
+
+### Exclusão: NADA some do outro lado
+Decisão dele. `dlVenda` e `dlCt` continuam apagando **um lado só**, mas o aviso
+nomeia o que fica:
+
+```
+Excluir venda? O veiculo voltara para disponivel.
+O contrato CV-2026-045 NAO sera excluido: ele continua na aba Contratos e passa
+a aparecer la como "sem venda".
+```
+```
+Excluir este contrato? Esta acao nao pode ser desfeita.
+A venda VD-2026-045 NAO sera excluida: ela continua na aba Vendas, e o veiculo
+continua marcado como VENDIDO.
+```
+
+🔴 A segunda frase é a que mais surpreende, e por isso está escrita. E depois **o
+espelho mostra o órfão**: a inconsistência fica visível em vez de silenciosa —
+que é exatamente o "espelhe as duas abas" com "nada some".
+
+### Validado
+- `node --check` no shared e nas **10 páginas**; CRLF preservado; **zero
+  não-ASCII acrescentado** e zero combinantes nos três arquivos
+- **126 testes** com o código real e os dados reais (44 vendas, 45 contratos, 63
+  veículos), com um stub de `<select>` fiel ao navegador
+- **46 defeitos injetados — todos acusados, nenhum cego**, e os arquivos
+  voltaram **byte a byte**. Entre eles: o estado antes do pedido nas 5 pontas, o
+  par voltando a procurar pelo veículo, chutar o primeiro no número ambíguo,
+  contrato de compra recebendo venda, **`dlVenda`/`dlCt` passando a apagar o par**
+  (que é justamente o que ele não quer), o aviso parando de nomear o par, e o
+  `.ib` de volta
+- **No ar, nos arquivos publicados, com os dados reais** e o `firebase`
+  substituído **antes do eval**:
+
+| | |
+|---|---|
+| as 44 vendas acham o contrato certo | **44/44** |
+| 🔴 o caso relatado | `VD-QTU2B19`: **ct 30 [compra] → ct 37 [venda]** |
+| espelho na lista | 20/20 linhas de cada aba, 7 e 8 células por linha, zero `undefined` |
+| órfão forçado | aparece em vermelho, com a cor que o `ds.css` declara |
+| `dlVenda` | nomeia o contrato, apaga **só `vendas/45`**, contrato continua, carro volta a disponível |
+| `dlCt` | nomeia a venda, diz **VENDIDO**, apaga **só `contratos/46`**, não toca no veículo |
+| 🔴 as duas portas | **MESMO conjunto de campos**, 90/5/Nenhum e `saldo` 85000 nas duas |
+| `?venda=45` | recorta para 1, subtítulo "1 de 45 vendas", explica por quê, Limpar devolve |
+| `vizCt(46)` | abre o contrato certo (modal `flex`, 2608 chars) |
+
+  **Nada foi gravado em produção** — reconferido com o **status HTTP junto**:
+  44 vendas / 45 contratos / 63 veículos, **0** registros de teste, e ainda
+  exatamente **4 contratos com `saldo`** (os 4 de antes).
+
+### A largura: medida, e custa ZERO
+Comparado com o arquivo **real da versão anterior** (raw do commit `e2e7735`,
+confirmado por ele ainda ter o `x.veiculo_id==venda.veiculo_id` e não ter as
+funções novas):
+
+| | 1366px | 1100px | 900px |
+|---|---|---|---|
+| Vendas: tabela antes · depois | 1092 · **1092** | 826 · **826** | 745 · **745** |
+| Vendas: coluna Numero | 109 → **150** | 100 → **109** | 97 → **97** |
+| Contratos: tabela antes · depois | 1092 · **1092** | 906 · **906** | 906 · **906** |
+| Contratos: altura da linha | 98 · **98** | 135 · **135** | 135 · **135** |
+
+A tabela tem a **mesma largura** e a linha a **mesma altura**: o espelho cabe no
+espaço que a célula já tinha, tirando folga das outras colunas. Onde rola depois,
+**já rolava antes**. Nenhuma largura estoura a página.
+
+⚠️ **A primeira medição deu 184px de wrapper nas TRÊS larguras** — *medida que
+não varia entre larguras diferentes não está medindo*. O `.layout` do `ds.css` é
+grid com coluna de sidebar, e sem a sidebar a coluna colapsou. O conteiner passou
+a ter a largura útil explícita (janela − 240 − 32), e aí os números variaram.
+
+### ⚠️ Dois testes meus passaram com defeito vivo
+| O que passou | Por quê |
+|---|---|
+| o número do **par** indo cru para o HTML | eu testava o escape do número da **venda**, que passa por outro caminho (`amEsc` direto). O do par passa pelo `amParHtml`, e nenhum teste alcançava |
+| `?ct=` de contrato inexistente | parecia inerte, porque `vizCt` já tem `if(!c) return` — mas há diferença observável: sem a guarda, a **URL é reescrita à toa** por um parâmetro que foi ignorado. Virou asserção própria |
+
+### ⚠️ Cinco tropeços de ferramenta, todos já registrados e todos cobrados de novo
+1. **Âncora transcrita de memória** (um espaço a mais em `var vdPag=1,`) — o
+   script **recusou e não gravou** nada nas duas páginas. Recortar do arquivo.
+2. **Âncora de várias linhas com `\n` num arquivo CRLF** — recusou de novo. O
+   script passou a **normalizar ao ler e devolver CRLF ao gravar**.
+3. **Escape a mais** (`\\\"` onde o arquivo tem `"`) em 2 âncoras do injetor —
+   pegas pelo **modo `--seco`**, que confere as 46 âncoras sem rodar a suíte 46
+   vezes.
+4. 🔴 **Here-string do PowerShell (`@'...'@`) na ferramenta Bash** — ela roda Git
+   Bash, que não interpreta aquilo, e o `@` entrou **na mensagem do commit**. O
+   texto ficou legível e eu **não reescrevi histórico** por isso. Para mensagem de
+   várias linhas naquela ferramenta: heredoc, nunca here-string.
+5. **Reusei um sandbox que um teste destrutivo tinha mexido** — `window.__C`
+   apontava para o palco onde o `dlCt(46)` já havia apagado o contrato, e o
+   `vizCt(46)` deu vazio. Não era defeito: era bookkeeping meu.
+
+⚠️ E o ambiente mentiu pelo lugar de sempre: `loadFromFirestore().then(...)` —
+**microtask não drena dentro do `vm`**, então o corpo do `.then()` nunca rodava e
+8 testes mediam o **silêncio do ambiente**. Virou **thenable síncrono** (determinístico,
+mas não prova ordem assíncrona — e isso fica dito).
+
+### ⚠️ Achados não corrigidos (não foram pedidos)
+- **3 números de venda e 4 de contrato repetidos** no banco (`VD-2026-007/008/009`,
+  `CV-2026-007/008/009`, `QTU2B19`). O par os contorna devolvendo nada em vez de
+  chutar, mas o dado continua torto.
+- **`.ib` e `.ei` são usadas e nunca declaradas** — 45 usos de `--t3` e 10 de
+  `--ok` nas páginas que carregam o `ds.css` **não pintam nada hoje**. Pré-existente.
+- A **paginação de Clientes e Fornecedores não pagina** (achado de 04/11).
+
+### ⏳ Não verificado
+Falta **logado**: abrir Vendas com **Ctrl+Shift+R**, ver o número do contrato sob
+o da venda, clicar nele e cair no contrato certo — e o caminho de volta pela aba
+Contratos. Eu não autentico.
+
+⚠️ **O scratchpad foi limpo entre sessões outra vez**: `ext.js`, o ambiente e as
+suítes anteriores da Auto Mais não existiam mais. Foram refeitos — sem o `ext.js`
+o `node --check` daria **OK falso**. **Não houve regressão a rodar** além da suíte
+desta entrega, e isso está dito aqui em vez de eu alegar um número.
