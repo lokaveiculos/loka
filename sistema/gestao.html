@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<!-- LOKA deploy: v161-20261210-1030 -->
+<!-- LOKA deploy: v162-20261217-1100 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0">
 <meta name="theme-color" content="#0E1B4D">
@@ -1864,7 +1864,7 @@ tr:hover td{background:#f8f9fe;}
 </div></div>
 
 <script>
-var LOKA_BUILD = 'v161-20261210-1030';
+var LOKA_BUILD = 'v162-20261217-1100';
 try { console.log('%cLOKÁ Sistema — build ' + LOKA_BUILD, 'background:#0E1B4D;color:#fff;padding:4px 10px;border-radius:4px;font-weight:700'); } catch(e){}
 (function(){
   // Atualiza o rodapé JÁ (o script está no fim do HTML, o elemento já existe).
@@ -4168,6 +4168,78 @@ function _atResumo(mostrados, total, semVenc){
   return h + '</p>';
 }
 
+// -- HORA PREVISTA DE DEVOLUCAO -------------------------------
+// 🔴 Campo PROPRIO (`horaDevolucao`), NUNCA dentro de `a.devolucao`: SEIS
+//    pontos do sistema fazem `new Date(a.devolucao + 'T00:00')`, e com a hora
+//    embutida isso vira Invalid Date -- os dias restantes, o filtro de
+//    vencimento, a ordenacao, o cartao do Dashboard, o vinculo das multas e o
+//    condutor do dia passariam todos a dar NaN. Medido antes de escrever.
+function _atHoraValida(v){
+  v = String(v == null ? '' : v);
+  return v === '' || /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v);
+}
+
+// A hora que vai para o `value` do campo. Valor de forma invalida (digitado
+// por fora do sistema) NAO vai cru para o atributo: o input type="time" o
+// recusaria de qualquer jeito, e ali ele seria buraco de HTML.
+function _atHoraLer(a){
+  var v = String((a && a.horaDevolucao) || '');
+  return _atHoraValida(v) ? v : '';
+}
+
+// A celula. ⚠️ O aviso existe porque 69 dos 99 alugueis ativos sao mensais em
+//    contrato CONTINUO e nao tem data de devolucao: uma hora sozinha ali nao
+//    tem dia a que se referir. A tela DIZ isso em vez de o codigo decidir por
+//    conta propria -- e nao bloqueia, porque uma prorrogacao pode dar a data
+//    depois, e ai a hora ja estara registrada.
+function _atHoraCelula(a, ri){
+  var h = _atHoraLer(a);
+  var bruto = String((a && a.horaDevolucao) || '');
+  var inp = '<input type="time" data-hora="1" data-idx="' + ri + '" id="atHora' + ri + '"'
+    + ' value="' + h + '"'
+    + ' title="Horário previsto para a devolução do veículo"'
+    + ' style="width:92px;padding:3px 4px;border:1px solid var(--border);border-radius:5px;'
+    + 'font-size:11px;font-family:inherit;text-align:center">';
+  var aviso = '';
+  if (bruto && !h) {
+    aviso = '<br><span style="font-size:9px;color:var(--red);font-weight:700"'
+      + ' title="O cadastro tem &quot;' + _condEsc(bruto) + '&quot;, que não é uma hora válida.">⚠ valor inválido</span>';
+  } else if (h && !_atData(a && a.devolucao)) {
+    aviso = '<br><span style="font-size:9px;color:var(--amber);font-weight:700"'
+      + ' title="Este contrato não tem data de devolução prevista (mensal contínuo),'
+      + ' então a hora não tem dia a que se referir.">⚠ sem data</span>';
+  }
+  return inp + aviso;
+}
+
+// 🔴 Grava no BLUR e no Enter, NUNCA no `change`. Medido no navegador, com
+//    teclas de verdade: num campo que JA TEM hora, digitar 18:00 por cima de
+//    08:30 dispara o change TRES vezes -- 01:30, 18:30, 18:00 -- e o primeiro
+//    gravaria 01:30. E o mesmo defeito do campo de data do Contas a Receber
+//    (v140). Nenhuma guarda de VALOR resolve: 01:30 e hora legitima; o que
+//    esta errado e o MOMENTO.
+function _atHoraSalvar(el, idx, voltarFoco){
+  if (!el) return;
+  var a = (db && db.ativos || [])[idx];
+  if (!a) return;
+  var atual = String(a.horaDevolucao || '');
+  if (!_atHoraValida(el.value)) {
+    el.value = _atHoraLer(a);   // a tela nao pode mostrar hora que nao foi gravada
+    toast('⚠️ Hora incompleta — informe hora e minuto.', '#b45309');
+    return;
+  }
+  if (el.value === atual) return;        // so passou pelo campo: nada a gravar
+  var id = el.id;
+  if (el.value) a.horaDevolucao = el.value;
+  else delete a.horaDevolucao;           // vazio nao deixa campo morto no banco
+  saveDB();
+  renderAtivos();
+  // ⚠️ No blur o foco ja esta indo para onde a pessoa clicou -- devolve-lo
+  //    seria roubar o clique. So no Enter, em que ela continua no campo.
+  if (voltarFoco && id) { var novo = document.getElementById(id); if (novo) novo.focus(); }
+  toast(el.value ? '🕒 Devolução prevista para as ' + el.value : '🕒 Horário removido', '#0d7a3e');
+}
+
 function renderAtivos() {
   if (!db) return;
   db.ativos   = cleanArr(db.ativos);
@@ -4221,6 +4293,7 @@ function renderAtivos() {
       '<td style="padding:9px 12px"><span class="badge '+(a.tipo==='mensal'?'bb':'bg')+'">'+(a.tipo==='mensal'?'Mensal':'Diária')+'</span></td>'+
       '<td style="padding:9px 12px;text-align:center;font-size:11px">'+fmt(a.retirada)+'</td>'+
       '<td style="padding:9px 12px;text-align:center;font-size:11px">'+fmt(a.devolucao)+'</td>'+
+      '<td style="padding:9px 12px;text-align:center">'+_atHoraCelula(a, ri)+'</td>'+
       '<td style="padding:9px 12px;text-align:center">'+dStr+'</td>'+
       '<td style="padding:9px 12px;text-align:right;font-weight:700;font-size:11px">'+(a.valor||'—')+'<br>'+pgBadge+'</td>'+
       '<td style="padding:9px 12px"><div style="display:flex;gap:4px;justify-content:center">'+
@@ -4243,6 +4316,7 @@ function renderAtivos() {
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase">Tipo</th>'
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase;text-align:center">Retirada</th>'
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase;text-align:center">Devolução</th>'
+    + '<th style="padding:9px 12px;font-size:9px;font-weight:700;text-transform:uppercase;text-align:center" title="Horário previsto para a devolução">Hora Dev.</th>'
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase;text-align:center">Dias Rest.</th>'
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase;text-align:right">Valor</th>'
     + '<th style="padding:9px 12px;color:#fff;font-size:9px;font-weight:700;text-transform:uppercase;text-align:center">Ações</th>'
@@ -4251,7 +4325,20 @@ function renderAtivos() {
     + '</tbody></table></div>';
 
   // Event delegation — sem onclick inline, sem escaping de string
-  grid.querySelector('table').addEventListener('click', function(e) {
+  var _atTab = grid.querySelector('table');
+  // 🔴 A hora e gravada no `focusout` (o `blur` nao borbulha, o `focusout` sim)
+  //    e no Enter -- nunca no `change`. Ver _atHoraSalvar.
+  _atTab.addEventListener('focusout', function(e){
+    var el = e.target;
+    if (!el || !el.dataset || el.dataset.hora !== '1') return;
+    _atHoraSalvar(el, parseInt(el.dataset.idx, 10), false);
+  });
+  _atTab.addEventListener('keydown', function(e){
+    var el = e.target;
+    if (!el || !el.dataset || el.dataset.hora !== '1') return;
+    if (e.key === 'Enter') { e.preventDefault(); _atHoraSalvar(el, parseInt(el.dataset.idx, 10), true); }
+  });
+  _atTab.addEventListener('click', function(e) {
     var btn = e.target.closest('[data-act]');
     if (!btn) return;
     var idx = parseInt(btn.dataset.idx);
