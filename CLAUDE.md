@@ -51,7 +51,7 @@ DNS via Cloudflare.
 
 | Arquivo | Build |
 |---|---|
-| `gestao.html` | **v161-20261210-1030** |
+| `gestao.html` | **v162-20261217-1100** |
 | `fatura.html` | **v83-20261103-1700** |
 | `multas.html` | **v15-20261019-1030** |
 | `sinistro-colaborador.html` | **v1-20261014-1150** (formulário do colaborador) |
@@ -11306,3 +11306,164 @@ Contratos. Eu não autentico.
 suítes anteriores da Auto Mais não existiam mais. Foram refeitos — sem o `ext.js`
 o `node --check` daria **OK falso**. **Não houve regressão a rodar** além da suíte
 desta entrega, e isso está dito aqui em vez de eu alegar um número.
+
+---
+
+## ✅ Coluna "Hora Dev." nos Aluguéis Ativos — 17/12/2026 (`0283772`) · gestao v162
+
+Pedido: *"inserir uma coluna em alugueis ativos onde possamos informar o horario
+previsto para devolução dos carros"*.
+
+### 🔴 O campo é PRÓPRIO — e isso foi medido, não escolhido por gosto
+A tentação era gravar `2026-12-20T18:00` no campo `devolucao` que já existe.
+**Seis** pontos do sistema fazem `new Date(a.devolucao + 'T00:00')`, e medido
+antes de escrever uma linha:
+
+```
+new Date('2026-12-20'       + 'T00:00') → Sun Dec 20 2026   · dias restantes: 3
+new Date('2026-12-20T18:00' + 'T00:00') → Invalid Date      · dias restantes: NaN
+```
+
+Quem quebraria: os **dias restantes** da tabela, o **filtro por vencimento**, a
+**ordenação** por próximos vencimentos, o cartão **"Vencendo"** do Dashboard, o
+vínculo das **multas** (`mltIndLocacao`) e o **condutor do dia** (`_condNoDia`).
+Então entrou **`horaDevolucao`**, separado, e há teste e defeito injetado
+exigindo que a hora nunca entre no campo da data.
+
+### 🔴 Grava no BLUR e no Enter, NUNCA no `change` — medido com teclas de verdade
+É o Bug 2 da v140 outra vez, agora em `type="time"`. No navegador, num campo
+que **já tem hora**, digitando 18:00 por cima de 08:30:
+
+| | eventos `change` | o que cada um viu |
+|---|---|---|
+| campo **vazio** | **1** | `18:00` |
+| 🔴 campo **já preenchido** | **3** | `01:30` · `18:30` · `18:00` |
+
+**O primeiro gravaria 01:30.** E nenhuma guarda de VALOR resolve: `01:30` é hora
+legítima — o que está errado é o **momento**. Por isso `_atHoraSalvar` só é
+chamado no `focusout` (o `blur` não borbulha; o `focusout` sim) e no Enter.
+
+⚠️ O `type="time"` também **recusa valor incompleto em silêncio**: `t.value='18'`
+vira `''` e **`validity.valid` continua `true`**. É o mesmo silêncio do
+`datetime-local` que sumia com a data da reserva (27/11).
+
+### 🔴 69 dos 99 aluguéis não têm data de devolução
+| | |
+|---|---|
+| aluguéis ativos | **99** (eram 105 em 11/11) |
+| com data de devolução | **30** · **sem: 69** |
+| por tipo | diária **6 de 6** com data · mensal **24 de 93** |
+| com algum campo de hora antes disto | **nenhum** |
+
+Os 69 são **mensais em contrato contínuo**. Uma hora sozinha ali não tem dia a
+que se referir — então a célula **avisa** (`⚠ sem data`), e **não bloqueia**:
+uma prorrogação pode dar a data depois, e aí a hora já estará registrada.
+É o padrão dos cartões do Contas a Receber (v120–v122): quando o número embute
+algo que o olho não vê, a tela **diz**, em vez de o código decidir.
+
+### Os outros cuidados
+| | Por quê |
+|---|---|
+| hora de forma inválida vinda do banco **não vai crua** para o `value` | seria buraco de HTML; sai com ⚠ e o valor **escapado** no `title` |
+| limpar o campo **remove** `horaDevolucao` do registro | não deixa campo morto no banco |
+| valor igual não grava nem redesenha | só passar pelo campo não é edição (regra da v157) |
+| hora incompleta **restaura** o campo e diz o motivo | a tela não pode mostrar hora que não foi gravada |
+| no **blur** o foco **não** é devolvido; no **Enter** sim | no blur ele já está indo para onde a pessoa clicou — devolvê-lo seria roubar o clique |
+| o `data-idx` é o índice **real** no `db.ativos` (`indexOf`) | a lista é filtrada e ordenada: o índice da página agiria no aluguel errado — é o defeito que a v160 corrigiu nas Reservas |
+| o `<th>` novo **não** leva `color:#fff` | armadilha 6: o `th` global tem `color:#111827 !important`, e as vizinhas só são legíveis **por causa** dele. Não propaguei o defeito |
+
+**Prorrogar não perde a hora:** `confirmarPror` só reatribui `devolucao` e
+`tipo`. **Encerrar leva junto:** `confirmarEnc` move o registro inteiro.
+Nenhum dos dois cita `horaDevolucao` — e há teste para isso.
+
+### A largura: medida contra o arquivo REAL da v161
+Buscando a v161 pelo raw do commit `419610a` e rodando o `renderAtivos` **de
+cada versão** sobre os mesmos 99 aluguéis, no mesmo instante:
+
+| Janela | v161 (8 col) | v162 (9 col) |
+|---|---|---|
+| 1366px | 1073px · não rola | **1073px — igual** · não rola |
+| 1280px | 987px · não rola | **987px — igual** · não rola |
+| 1024px | 841px · **já rolava** | 957px · rola |
+| 900px | 841px · **já rolava** | 957px · rola |
+
+🔴 A 1366 e 1280px a tabela tem **a mesma largura**: a coluna cabe de graça,
+tirando folga das outras. A 1024 e 900px **já rolava na v161** — o custo é
++116px numa rolagem que já existia. A página **nunca transborda**, e a altura da
+linha é **61px nas duas versões**. O `min-width:760px` não precisou mudar.
+
+### Validado
+- `node --check`; `<div>` do HTML balanceadas (**883/883**, sem mudança — a
+  coluna é string de JS); os dois carimbos batendo
+- **97 testes** com o código real e os 99 aluguéis reais: a validação em 14
+  entradas, a célula nos 4 estados, a gravação nos dois caminhos, o foco, a
+  invariante de que a hora nunca entra em `devolucao`, os 69 que avisam, e **os
+  listeners `focusout`/`keydown` disparados de verdade sobre o render real**
+- **30 defeitos injetados — todos acusados, nenhum cego**: entre eles o estado
+  antes do pedido (coluna e célula), **gravar no `change`**, o blur roubando o
+  foco, o Enter não gravando, o focusout agindo em qualquer campo, a hora indo
+  **dentro de `devolucao`**, o valor inválido cru no atributo, não avisar "sem
+  data", avisar sempre, a célula perdendo id/`data-idx`/`data-hora`, a coluna
+  fora de ordem e o `color:#fff` propagado
+- **No ar, no arquivo publicado, com os 99 aluguéis e 124 veículos reais**
+  (`firebase` **indefinido** e `saveDB` interceptado dentro de um `new Function`,
+  que não alcança o escopo global da origem): 9 colunas, 99 linhas, **9 células
+  em toda linha**, 99 campos de hora; ciclo completo no aluguel real **BRJ
+  EXPRESSO · SWH3A72 · devolução 2027-03-10** → digitou 18:30, saiu do campo,
+  gravou, **`devolucao` intacta** e os dias restantes ainda calculando; no
+  contrato contínuo real **TRANSSOUZA · EQQ2J61** a hora é aceita **e** a linha
+  avisa `⚠ sem data`; `18:0` recusado com o campo restaurado; limpar removeu o
+  campo. **Nada gravado em produção** — reconferido com o status HTTP junto:
+  HTTP 200, 99 ativos, **0 com `horaDevolucao`**, `_writerBuild` ainda **v161**
+- Regressão **medida**: **2 suítes, 178 testes**, nenhuma falha
+  (⚠️ só essas duas sobreviveram às limpezas do scratchpad — as anteriores se
+  perderam, e isso está dito em vez de eu alegar um número maior)
+
+### ⚠️ Um teste meu era CEGO, e passou por não achar nada
+`[G1]` afirmava *"a prorrogação não toca em `horaDevolucao`"* recortando o corpo
+de **`salvarProrrogacao`** — função que **não existe**: ela se chama
+`confirmarPror`. O recorte saía **vazio**, e "vazio não contém `horaDevolucao`"
+é verdade. O teste passava sem testar nada.
+
+🔴 **Regra:** recorte estrutural só vale depois de **provar que achou o alvo**.
+Entrou o `[G0]`, que exige o corpo encontrado e com tamanho plausível, antes de
+qualquer afirmação sobre ele — e o mesmo para o `confirmarEnc`.
+
+### ⚠️ Quatro defeitos passaram na primeira rodada — os quatro eram teste fraco meu
+| O que passou | Por quê |
+|---|---|
+| o blur devolvendo o foco | eu chamava `_atHoraSalvar` **direto**; trocar o `false` **no listener** não afeta a chamada direta |
+| o Enter não gravar | idem: nenhum teste disparava o `keydown` |
+| o focusout agir em qualquer campo | `[H11]` procurava `dataset.hora !== '1'`, e o defeito removia **uma** das duas ocorrências — a outra ainda casava |
+| o `color:#fff` propagado | `[H12]` procurava uma string que continua lá **mesmo com** o `color:#fff` acrescentado antes dela |
+
+Entrou o bloco `[I]`, que roda o **`renderAtivos` real**, recupera os handlers
+registrados na tabela e os **dispara**. ⚠️ Para isso o stub de elemento precisou
+**memoizar o `querySelector`**: no navegador `grid.querySelector('table')`
+devolve sempre o mesmo nó, e sem isso o listener era registrado num elemento
+descartado e nenhum teste conseguia alcançá-lo.
+
+### ⚠️ Três armadilhas de medição no navegador
+1. 🔴 **O frame do screenshot não é o viewport.** O screenshot vinha em
+   **800×600** e o viewport era **1024×768**: as coordenadas do
+   `getBoundingClientRect` precisam ser escaladas por **0,78** antes de virarem
+   clique. Sem isso o clique caiu fora do campo e eu quase registrei "0 eventos"
+   como resultado.
+2. **O `computer type` não entrega teclas a `input type="time"`** — o campo fica
+   focado, o segmento selecionado, e **nada entra**. Quem entrega é o
+   `computer key` com os dígitos separados (`1 8 0 0`).
+3. 🔴 **Tabela e wrapper mediram 0px nas quatro larguras** — *medida que não
+   varia não está medindo*. O `.panel` nasce escondido (só `showPanel` o mostra),
+   então o palco tinha de pôr `display:block` no `#panel-ativos` antes de medir.
+
+### ⏳ Não verificado
+Falta **logado**: o Rogel abrir **Aluguéis Ativos** com **Ctrl+Shift+R**,
+digitar um horário na coluna nova e conferir que ele fica gravado ao sair do
+campo. Eu não autentico.
+
+### O que ficou de fora, de propósito
+- **O modal de Novo Aluguel não ganhou o campo** — o pedido foi a coluna, e é
+  por ela que o horário se informa (regra 3). O aluguel nasce sem hora e ela é
+  preenchida na tabela.
+- **O horário não entra no contrato, no termo de prorrogação nem no comunicado.**
+  Não foi pedido, e no contrato isso seria cláusula, não campo de tela.
